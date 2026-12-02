@@ -1296,7 +1296,7 @@
                     if (!code && !name) return;
                     if (!map25[key]) map25[key] = { code, name, dist, prod, prodCode, periodSales: 0, full25: 0, lyYtd: 0 };
                     map25[key].full25 += sales;                          // AVG 2025 = full year (Jan-Des) / 12
-                    if (bln <= m) map25[key].lyYtd += sales;             // Sales LY YTD = akumulasi 2025 Jan s/d selected month
+                    if (bln <= m) map25[key].lyYtd += sales;             // YTD 2025 = akumulasi 2025 Jan s/d selected month
                     if (inPeriod(bln)) map25[key].periodSales += sales;  // filter row sesuai kolom yang diklik
                 });
 
@@ -1312,7 +1312,7 @@
                     let key = (code || name) + '|' + prod;
                     if (!code && !name) return;
                     if (!map26[key]) map26[key] = { code, name, dist, prod, prodCode, periodSales: 0, cyYtd: 0 };
-                    if (bln <= m) map26[key].cyYtd += sales;              // Sales CY YTD = akumulasi 2026 Jan s/d selected month
+                    if (bln <= m) map26[key].cyYtd += sales;              // YTD 2026 = akumulasi 2026 Jan s/d selected month
                     if (inPeriod(bln)) map26[key].periodSales += sales;
                 });
 
@@ -1548,9 +1548,9 @@
                                                 <th>Kode Outlet</th>
                                                 <th className="text-left">Nama Outlet</th>
                                                 {String(rsModalTitle||"").trim().toUpperCase().startsWith("MTD") ? (
-                                                    <><th className="text-right">Sales LY {mName}</th><th className="text-right">Sales CY {mName}</th><th className="text-right">GAP</th><th className="text-center">Growth</th></>
+                                                    <><th className="text-right">{mName} 2025</th><th className="text-right">{mName} 2026</th><th className="text-right">GAP</th><th className="text-center">Growth</th></>
                                                 ) : (
-                                                    <><th className="text-right">Sales LY YTD</th><th className="text-right">Sales CY YTD</th><th className="text-right">Avg 2025</th><th className="text-right">Avg 2026</th><th className="text-center">Avg Growth</th><th className="text-center">Growth</th></>
+                                                    <><th className="text-right">YTD 2025</th><th className="text-right">YTD 2026</th><th className="text-right">Avg 2025</th><th className="text-right">Avg 2026</th><th className="text-center">Avg Growth</th><th className="text-center">Growth</th></>
                                                 )}
                                             </tr>
                                         </thead>
@@ -1782,10 +1782,10 @@
                 const fDist = filterDist !== 'ALL';
                 const q = searchOutlet.trim().toUpperCase();
                 const fSearch = q && q !== 'ALL';
+                const upToMonth = (filter && filter.type === 'month') ? (parseInt(filter.value) || m) : m;
                 const periodMonths = [];
-                if (filter && filter.type === 'month') { periodMonths.push(filter.value); }
-                else if (mode === 'MTD') { periodMonths.push(m); }
-                else { for (let b=1;b<=m;b++) periodMonths.push(b); }
+                if (mode === 'MTD') { periodMonths.push(upToMonth); }          // MTD = bulan terpilih saja
+                else { for (let b=1;b<=upToMonth;b++) periodMonths.push(b); }  // YTD = akumulasi Jan s/d bulan terpilih
                 const nMonths = Math.max(1, periodMonths.length);
                 const passF = (r) => {
                     if (fDist && normDist(getVal(r,kDist)) !== filterDist) return false;
@@ -1799,6 +1799,7 @@
                 const omap = {};
                 (apiData.sales2025||[]).forEach(r=>{
                     if (!passF(r)) return;
+                    const b25 = parseInt(getVal(r, kBulan)) || 0; if (periodMonths.indexOf(b25) < 0) return;
                     const v = parseNum(getVal(r, kSales)); if (!v) return;
                     const code = String(getVal(r,kCust)||'').trim();
                     const name = String(getVal(r,kCustName)||code||'-').trim().toUpperCase();
@@ -1820,10 +1821,10 @@
                 const details = [];
                 Object.keys(omap).forEach(k=>{
                     const o = omap[k];
-                    const avg25 = o.ly / 12;
+                    const avg25 = o.ly / nMonths;
                     const avg26 = o.cy / nMonths;
                     const avgGrowth = avg25 > 0 ? ((avg26/avg25)-1)*100 : (o.cy > 0 ? 100 : -100);
-                    if (avgGrowth < 0) {
+                    if (o.ly > 0 || o.cy > 0) {
                         details.push({code:o.code, name:o.name, ly:o.ly, cy:o.cy, avg25, avg26, avgGrowth, growth: calcGrowth(o.cy, o.ly), diff:o.cy-o.ly});
                     }
                 });
@@ -1985,9 +1986,9 @@
                                                 <th>Kode Outlet</th>
                                                 <th className="text-left">Nama Outlet</th>
                                                 {mode === 'MTD' ? (
-                                                    <><th className="text-right">Sales LY {mName}</th><th className="text-right">Sales CY {mName}</th><th className="text-right">GAP</th><th className="text-center">Growth</th></>
+                                                    <><th className="text-right">{mName} 2025</th><th className="text-right">{mName} 2026</th><th className="text-right">GAP</th><th className="text-center">Growth</th></>
                                                 ) : (
-                                                    <><th className="text-right">Sales LY YTD</th><th className="text-right">Sales CY YTD</th><th className="text-right">Avg 2025</th><th className="text-right">Avg 2026</th><th className="text-center">Avg Growth</th><th className="text-center">Growth</th></>
+                                                    <><th className="text-right">YTD 2025</th><th className="text-right">YTD 2026</th><th className="text-right">Avg 2025</th><th className="text-right">Avg 2026</th><th className="text-center">Avg Growth</th><th className="text-center">Growth</th></>
                                                 )}
                                             </tr>
                                         </thead>
@@ -2286,7 +2287,7 @@
                     if (!code && !name) return;
                     if (!map25[key]) map25[key] = { code, name, dist, prod, periodSales: 0, full25: 0, lyYtd: 0 };
                     map25[key].full25 += sales;                          // AVG 2025 = full year (Jan-Des) / 12
-                    if (bln <= m) map25[key].lyYtd += sales;             // Sales LY YTD = akumulasi 2025 Jan s/d selected month
+                    if (bln <= m) map25[key].lyYtd += sales;             // YTD 2025 = akumulasi 2025 Jan s/d selected month
                     if (inPeriod(bln)) map25[key].periodSales += sales;  // filter row sesuai kolom yang diklik
                 });
                 sales2026.forEach(r => {
@@ -2300,7 +2301,7 @@
                     let key = (code || name) + '|' + prod;
                     if (!code && !name) return;
                     if (!map26[key]) map26[key] = { code, name, dist, prod, periodSales: 0, cyYtd: 0 };
-                    if (bln <= m) map26[key].cyYtd += sales;              // Sales CY YTD = akumulasi 2026 Jan s/d selected month
+                    if (bln <= m) map26[key].cyYtd += sales;              // YTD 2026 = akumulasi 2026 Jan s/d selected month
                     if (inPeriod(bln)) map26[key].periodSales += sales;
                 });
                 let details = [];
@@ -2466,8 +2467,8 @@
                                                 <th className="text-left">Nama Outlet</th>
                                                 <th>Distributor</th>
                                                 <th className="text-left">Nama Produk</th>
-                                                <th className="text-right">Sales LY YTD</th>
-                                                <th className="text-right">Sales CY YTD</th>
+                                                <th className="text-right">YTD 2025</th>
+                                                <th className="text-right">YTD 2026</th>
                                                 <th className="text-right">Avg 2025</th>
                                                 <th className="text-right">Avg 2026</th>
                                                 <th className="text-center">Avg Growth</th>
@@ -2570,7 +2571,7 @@
                     let ly = map25[key].sales || 0;
                     let cy = map26[key] ? map26[key].sales : 0;
                     let diff = cy - ly;
-                    if (diff < 0) {
+                    if (ly > 0 || cy > 0) {
                         details.push({
                             code: map25[key].code || '-',
                             name: map25[key].name || '-',
