@@ -217,8 +217,8 @@
         };
 
         const formatCurr = (val) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(val || 0);
-        const calcGrowth = (currAvg, prevAvg) => { if (prevAvg > 0) return (((currAvg / prevAvg) - 1) * 100); if (currAvg > 0 && prevAvg <= 0) return 100; return 0; };
-        const getP = (ach, qta) => qta > 0 ? ((ach/qta)*100) : (ach > 0 ? 100 : 0);
+        const calcGrowth = (currAvg, prevAvg) => { if (prevAvg > 0) return (((currAvg / prevAvg) - 1) * 100); return NaN; }; // basis nol/negatif = n/a (NEW/LOST ditangani label)
+        const getP = (ach, qta) => qta > 0 ? ((ach/qta)*100) : NaN;
         const detectBizType = (row) => {
             const kBiz = ['business', 'bisnis', 'bussines', 'type']; let biz = String(getVal(row, kBiz) || '').trim().toUpperCase(); if(biz === 'PHG' || biz === 'CHG') return biz;
             const kDiv = ['division', 'divisi', 'div', 'departemen']; let div = String(getVal(row, kDiv) || '').toUpperCase();
@@ -227,12 +227,13 @@
             return 'UNKNOWN';
         };
         const cGrw = (v) => v < 0 ? 'text-red-alert' : (v > 0 ? 'text-green-good' : 'text-gray-normal');
-        const fGrw = (v) => { const s = Number(v).toFixed(2); return v > 0 ? '+' + s + '%' : s + '%'; };
-        const cAch = (v) => v < 100 ? 'text-red-alert' : 'text-green-good';
+        const fGrw = (v) => { if (!isFinite(v)) return 'n/a'; const s = Number(v).toFixed(2); return v > 0 ? '+' + s + '%' : s + '%'; };
+        const fmtAch = (v) => isFinite(v) ? Number(v).toFixed(2) + '%' : 'n/a';
+        const cAch = (v) => !isFinite(v) ? 'text-gray-normal' : (v < 100 ? 'text-red-alert' : 'text-green-good');
 
         const SemiCircleGauge = ({ value = 0, label }) => {
-            const safe = Math.max(0, Math.min(150, value)); const rot = (safe / 100) * 180; 
-            const displayVal = Number(value).toFixed(2);
+            const safe = Math.max(0, Math.min(150, isFinite(value) ? value : 0)); const rot = (safe / 150) * 180; 
+            const displayVal = isFinite(value) ? Number(value).toFixed(2) : 'n/a';
             const ticks = [];
             for (let i = 0; i <= 10; i++) {
                 const ang = (i / 10) * Math.PI;
@@ -341,7 +342,7 @@
                 
                 const kProd = ['product name', 'nama produk', 'material']; const kSales = ['sum of sales', 'sales', 'value', 'amount']; const kBulan = ['bulan', 'month', 'bln']; const kCustName = ['customer name', 'nama pelanggan', 'nama outlet', 'outlet', 'customer_name']; const kTarget = ['target', 'quota', 'sum of quota']; const kDist = ['distributor', 'dist', 'principal'];
 
-                let targetFY = 0; let targetMTD = 0; let skuMap = {}; 
+                let targetFY = 0; let targetMTD = 0; let targetYTD = 0; let skuMap = {}; 
                 let skuChart = Array.from({length:12}, (_,i)=>({ name:mNames[i], sku26: new Set(), sku25: new Set(), totalSku26:0, totalSku25:0 }));
 
                 const isValidDist = (rowDist) => {
@@ -353,16 +354,16 @@
                     let cName = String(getVal(r, kCustName) || '').trim().toUpperCase(); let dist = String(getVal(r, kDist) || 'APL').toUpperCase();
                     if ((isAllMode || cName === searchName || cName.includes(searchName)) && isValidDist(dist)) {
                         let pName = String(getVal(r, kProd) || 'UNKNOWN').trim().toUpperCase(); let targetVal = parseNum(getVal(r, kTarget)); let blnRaw = getVal(r, kBulan);
-                        if (blnRaw && !isNaN(parseInt(blnRaw))) { let bln = parseInt(blnRaw); targetFY += targetVal; if (bln === m) targetMTD += targetVal; } 
+                        if (blnRaw && !isNaN(parseInt(blnRaw))) { let bln = parseInt(blnRaw); targetFY += targetVal; if (bln === m) targetMTD += targetVal; if (bln <= m) targetYTD += targetVal; } 
                         else {
                             let found = false;
-                            ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].forEach((mon, idx) => { let v = parseNum(getVal(r, [`quota ${mon}`, `target ${mon}`, `sum of quota ${mon}`])); if (v > 0) { targetFY += v; if(idx + 1 === m) targetMTD += v; found = true; } });
-                            if(!found) { targetFY += targetVal; targetMTD += (targetVal / 12); }
+                            ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].forEach((mon, idx) => { let raw = getVal(r, [`quota ${mon}`, `target ${mon}`, `sum of quota ${mon}`]); let v = parseNum(raw); if (raw !== undefined && raw !== null && raw !== '') { targetFY += v; if(idx + 1 === m) targetMTD += v; if(idx + 1 <= m) targetYTD += v; found = true; } });
+                            if(!found) { targetFY += targetVal; targetMTD += (targetVal / 12); targetYTD += (targetVal * m / 12); }
                         }
-                        if(!skuMap[pName]) skuMap[pName] = { target: 0, targetMtd: 0, sales25: 0, mtd25: 0, ytd26: 0, mtd26: 0 };
+                        if(!skuMap[pName]) skuMap[pName] = { target: 0, targetMtd: 0, targetYtd: 0, sales25: 0, ytd25: 0, mtd25: 0, ytd26: 0, mtd26: 0 };
                         skuMap[pName].target += targetVal;
-                        if (blnRaw && parseInt(blnRaw) === m) { skuMap[pName].targetMtd += targetVal; } 
-                        else if (!blnRaw) { let vMtd = parseNum(getVal(r, [`quota ${mName.toLowerCase()}`, `target ${mName.toLowerCase()}`, `sum of quota ${mName.toLowerCase()}`])); if (vMtd > 0) skuMap[pName].targetMtd += vMtd; else skuMap[pName].targetMtd += (targetVal / 12); }
+                        if (blnRaw && parseInt(blnRaw) === m) { skuMap[pName].targetMtd += targetVal; } if (blnRaw && parseInt(blnRaw) <= m) { skuMap[pName].targetYtd += targetVal; } 
+                        else if (!blnRaw) { let foundSku = false; let vMtd = 0; let vYtd = 0; ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].forEach((mon, idx) => { let raw = getVal(r, [`quota ${mon}`, `target ${mon}`, `sum of quota ${mon}`]); if (raw !== undefined && raw !== null && raw !== '') { foundSku = true; let v = parseNum(raw); if (idx + 1 === m) vMtd += v; if (idx + 1 <= m) vYtd += v; } }); if (foundSku) { skuMap[pName].targetMtd += vMtd; skuMap[pName].targetYtd += vYtd; } else { skuMap[pName].targetMtd += (targetVal / 12); skuMap[pName].targetYtd += (targetVal * m / 12); } }
                     }
                 });
 
@@ -371,8 +372,8 @@
                     if ((isAllMode || cName === searchName || cName.includes(searchName)) && isValidDist(dist)) {
                         let bln = parseInt(getVal(r, kBulan)); if(!bln) return; let pName = String(getVal(r, kProd) || 'UNKNOWN').trim().toUpperCase(); let salesVal = parseNum(getVal(r, kSales));
                         if(salesVal > 0) skuChart[bln-1].sku25.add(pName); 
-                        if(!skuMap[pName]) skuMap[pName] = { target: 0, targetMtd: 0, sales25: 0, mtd25: 0, ytd26: 0, mtd26: 0 };
-                        skuMap[pName].sales25 += salesVal; if(bln === m) skuMap[pName].mtd25 += salesVal;
+                        if(!skuMap[pName]) skuMap[pName] = { target: 0, targetMtd: 0, targetYtd: 0, sales25: 0, ytd25: 0, mtd25: 0, ytd26: 0, mtd26: 0 };
+                        skuMap[pName].sales25 += salesVal; if(bln <= m) skuMap[pName].ytd25 += salesVal; if(bln === m) skuMap[pName].mtd25 += salesVal;
                     }
                 });
 
@@ -381,15 +382,15 @@
                     if ((isAllMode || cName === searchName || cName.includes(searchName)) && isValidDist(dist)) {
                         let bln = parseInt(getVal(r, kBulan)); if(!bln) return; let pName = String(getVal(r, kProd) || 'UNKNOWN').trim().toUpperCase(); let salesVal = parseNum(getVal(r, kSales));
                         if(salesVal > 0) skuChart[bln-1].sku26.add(pName);
-                        if(!skuMap[pName]) skuMap[pName] = { target: 0, targetMtd: 0, sales25: 0, mtd25: 0, ytd26: 0, mtd26: 0 };
+                        if(!skuMap[pName]) skuMap[pName] = { target: 0, targetMtd: 0, targetYtd: 0, sales25: 0, ytd25: 0, mtd25: 0, ytd26: 0, mtd26: 0 };
                         if(bln <= m) skuMap[pName].ytd26 += salesVal; if(bln === m) skuMap[pName].mtd26 += salesVal;
                     }
                 });
 
-                let tot25 = 0; let totYtd26 = 0; let totMtd25 = 0; let totMtd26 = 0;
-                let skuArr = Object.keys(skuMap).map(k => { let d = skuMap[k]; tot25 += d.sales25; totYtd26 += d.ytd26; totMtd25 += d.mtd25; totMtd26 += d.mtd26; return { name: k, ...d }; }).sort((a,b) => b.mtd26 - a.mtd26);
+                let tot25 = 0; let totYtd25 = 0; let totYtd26 = 0; let totMtd25 = 0; let totMtd26 = 0;
+                let skuArr = Object.keys(skuMap).map(k => { let d = skuMap[k]; tot25 += d.sales25; totYtd25 += d.ytd25; totYtd26 += d.ytd26; totMtd25 += d.mtd25; totMtd26 += d.mtd26; return { name: k, ...d }; }).sort((a,b) => b.mtd26 - a.mtd26);
                 skuChart.forEach(d => { d.totalSku26 = d.sku26.size; d.totalSku25 = d.sku25.size; });
-                return { targetFY, targetMTD, tot25, totYtd26, totMtd25, totMtd26, skuArr, skuChart, m, mName };
+                return { targetFY, targetMTD, targetYTD, tot25, totYtd25, totYtd26, totMtd25, totMtd26, skuArr, skuChart, m, mName };
             }, [selectedOutlet, selectedMonthBR, selectedDistBR, apiData]);
 
             const outletTrend = useMemo(() => {
@@ -486,8 +487,8 @@
                                 </div>
                                 <div className="bg-white border-t-4 border-green-500 p-4 rounded-xl shadow-sm text-center flex flex-col justify-center relative">
                                     <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">% Ach Target MTD</p>
-                                    <h3 className={`text-4xl font-black ${cAch(getP(outletData.totMtd26, outletData.targetMTD))}`}>{getP(outletData.totMtd26, outletData.targetMTD).toFixed(2)}%</h3>
-                                    <div className="absolute top-2 right-2 bg-green-100 text-green-800 text-[9px] px-2 py-0.5 rounded font-bold">YTD Ach: {getP(outletData.totYtd26, outletData.targetFY).toFixed(2)}%</div>
+                                    <h3 className={`text-4xl font-black ${cAch(getP(outletData.totMtd26, outletData.targetMTD))}`}>{fmtAch(getP(outletData.totMtd26, outletData.targetMTD))}</h3>
+                                    <div className="absolute top-2 right-2 bg-green-100 text-green-800 text-[9px] px-2 py-0.5 rounded font-bold">YTD Ach: {fmtAch(getP(outletData.totYtd26, outletData.targetYTD))}</div>
                                 </div>
                             </div>
                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start w-full">
@@ -555,24 +556,24 @@
                                         </tr>
                                         <tr>
                                             <th className="text-right bg-blue-50 text-[10px]">Target MTD</th><th className="text-right bg-blue-50 text-[10px]">Sales MTD '25</th><th className="text-right bg-blue-100 text-blue-900 text-[10px]">Sales MTD '26</th><th className="text-center bg-green-50 text-green-900 text-[10px]">Grwt MTD</th>
-                                            <th className="text-right bg-orange-50 text-[10px]">Target FY 26</th><th className="text-right bg-orange-50 text-[10px]">Sales YTD '25</th><th className="text-right bg-orange-100 text-orange-900 text-[10px]">Sales YTD '26</th><th className="text-center bg-green-50 text-green-900 text-[10px]">Grwt YTD</th>
+                                            <th className="text-right bg-orange-50 text-[10px]">Target YTD 26</th><th className="text-right bg-orange-50 text-[10px]">Sales YTD '25</th><th className="text-right bg-orange-100 text-orange-900 text-[10px]">Sales YTD '26</th><th className="text-center bg-green-50 text-green-900 text-[10px]">Grwt YTD</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {outletData.skuArr.map((r, i) => {
-                                            const grwtMTD = calcGrowth(r.mtd26, r.mtd25); const grwtYTD = calcGrowth(r.ytd26, r.sales25); 
+                                            const grwtMTD = calcGrowth(r.mtd26, r.mtd25); const grwtYTD = calcGrowth(r.ytd26, r.ytd25); 
                                             return (
                                                 <tr key={i} className="hover:bg-yellow-50">
                                                     <td className="font-bold text-gray-800 whitespace-nowrap">{r.name}</td>
                                                     <td className="text-right text-gray-500">{formatCurr(r.targetMtd)}</td><td className="text-right text-gray-500">{formatCurr(r.mtd25)}</td><td className="text-right font-black text-blue-700">{formatCurr(r.mtd26)}</td><td className={`text-center font-bold ${grwtMTD < 0 ? 'text-red-600' : 'text-green-600'}`}>{r.mtd26 > 0 && r.mtd25 === 0 ? 'NEW' : (r.mtd26 === 0 ? 'LOST' : fGrw(grwtMTD))}</td>
-                                                    <td className="text-right text-gray-500">{formatCurr(r.target)}</td><td className="text-right text-gray-500">{formatCurr(r.sales25)}</td><td className="text-right font-black text-orange-600">{formatCurr(r.ytd26)}</td><td className={`text-center font-bold ${grwtYTD < 0 ? 'text-red-600' : 'text-green-600'}`}>{r.ytd26 > 0 && r.sales25 === 0 ? 'NEW' : (r.ytd26 === 0 ? 'LOST' : fGrw(grwtYTD))}</td>
+                                                    <td className="text-right text-gray-500">{formatCurr(r.targetYtd)}</td><td className="text-right text-gray-500">{formatCurr(r.ytd25)}</td><td className="text-right font-black text-orange-600">{formatCurr(r.ytd26)}</td><td className={`text-center font-bold ${grwtYTD < 0 ? 'text-red-600' : 'text-green-600'}`}>{r.ytd26 > 0 && r.ytd25 === 0 ? 'NEW' : (r.ytd26 === 0 && r.ytd25 > 0 ? 'LOST' : fGrw(grwtYTD))}</td>
                                                 </tr>
                                             );
                                         })}
                                         <tr className="total-row !bg-yellow-300">
                                             <td className="text-left font-black text-sm">TOTAL GABUNGAN</td>
                                             <td className="text-right font-black text-gray-600">{formatCurr(outletData.targetMTD)}</td><td className="text-right font-black text-gray-600">{formatCurr(outletData.totMtd25)}</td><td className="text-right font-black text-blue-800 text-lg">{formatCurr(outletData.totMtd26)}</td><td className="text-center font-black">-</td>
-                                            <td className="text-right font-black text-gray-600">{formatCurr(outletData.targetFY)}</td><td className="text-right font-black text-gray-600">{formatCurr(outletData.tot25)}</td><td className="text-right font-black text-orange-800 text-lg">{formatCurr(outletData.totYtd26)}</td><td className="text-center font-black">-</td>
+                                            <td className="text-right font-black text-gray-600">{formatCurr(outletData.targetYTD)}</td><td className="text-right font-black text-gray-600">{formatCurr(outletData.totYtd25)}</td><td className="text-right font-black text-orange-800 text-lg">{formatCurr(outletData.totYtd26)}</td><td className="text-center font-black">-</td>
                                         </tr>
                                     </tbody>
                                 </table>
@@ -1419,9 +1420,9 @@
                                 <table className="excel-table">
                                     <thead><tr><th className="text-left w-1/4">Business</th><th className="text-right">Quota MTD</th><th className="text-right">ACH MTD</th><th>%</th></tr></thead>
                                     <tbody>
-                                        <tr><td className="font-semibold">PHG</td><td className="text-right">{formatCurr(dMap.biz.PHG.q_mtd)}</td><td className="text-right">{formatCurr(dMap.biz.PHG.a_mtd)}</td><td className={`text-center font-bold ${cAch(getP(dMap.biz.PHG.a_mtd, dMap.biz.PHG.q_mtd))}`} style={(getP(dMap.biz.PHG.a_mtd, dMap.biz.PHG.q_mtd)) < 100 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(getP(dMap.biz.PHG.a_mtd, dMap.biz.PHG.q_mtd)) < 100 ? () => handleRsClick(0, 'MTD ACH - PHG', 'biz', 'PHG') : undefined}>{getP(dMap.biz.PHG.a_mtd, dMap.biz.PHG.q_mtd).toFixed(2)}%</td></tr>
-                                        <tr><td className="font-semibold">CHG</td><td className="text-right">{formatCurr(dMap.biz.CHG.q_mtd)}</td><td className="text-right">{formatCurr(dMap.biz.CHG.a_mtd)}</td><td className={`text-center font-bold ${cAch(getP(dMap.biz.CHG.a_mtd, dMap.biz.CHG.q_mtd))}`} style={(getP(dMap.biz.CHG.a_mtd, dMap.biz.CHG.q_mtd)) < 100 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(getP(dMap.biz.CHG.a_mtd, dMap.biz.CHG.q_mtd)) < 100 ? () => handleRsClick(0, 'MTD ACH - CHG', 'biz', 'CHG') : undefined}>{getP(dMap.biz.CHG.a_mtd, dMap.biz.CHG.q_mtd).toFixed(2)}%</td></tr>
-                                        <tr className="total-row"><td>Total</td><td className="text-right">{formatCurr(mTot.q)}</td><td className="text-right">{formatCurr(mTot.a)}</td><td className={`text-center font-bold ${cAch(getP(mTot.a, mTot.q))}`} style={(getP(mTot.a, mTot.q)) < 100 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(getP(mTot.a, mTot.q)) < 100 ? () => handleRsClick(0, 'MTD ACH - TOTAL', 'biz', 'ALL') : undefined}>{getP(mTot.a, mTot.q).toFixed(2)}%</td></tr>
+                                        <tr><td className="font-semibold">PHG</td><td className="text-right">{formatCurr(dMap.biz.PHG.q_mtd)}</td><td className="text-right">{formatCurr(dMap.biz.PHG.a_mtd)}</td><td className={`text-center font-bold ${cAch(getP(dMap.biz.PHG.a_mtd, dMap.biz.PHG.q_mtd))}`} style={(getP(dMap.biz.PHG.a_mtd, dMap.biz.PHG.q_mtd)) < 100 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(getP(dMap.biz.PHG.a_mtd, dMap.biz.PHG.q_mtd)) < 100 ? () => handleRsClick(0, 'MTD ACH - PHG', 'biz', 'PHG') : undefined}>{fmtAch(getP(dMap.biz.PHG.a_mtd, dMap.biz.PHG.q_mtd))}</td></tr>
+                                        <tr><td className="font-semibold">CHG</td><td className="text-right">{formatCurr(dMap.biz.CHG.q_mtd)}</td><td className="text-right">{formatCurr(dMap.biz.CHG.a_mtd)}</td><td className={`text-center font-bold ${cAch(getP(dMap.biz.CHG.a_mtd, dMap.biz.CHG.q_mtd))}`} style={(getP(dMap.biz.CHG.a_mtd, dMap.biz.CHG.q_mtd)) < 100 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(getP(dMap.biz.CHG.a_mtd, dMap.biz.CHG.q_mtd)) < 100 ? () => handleRsClick(0, 'MTD ACH - CHG', 'biz', 'CHG') : undefined}>{fmtAch(getP(dMap.biz.CHG.a_mtd, dMap.biz.CHG.q_mtd))}</td></tr>
+                                        <tr className="total-row"><td>Total</td><td className="text-right">{formatCurr(mTot.q)}</td><td className="text-right">{formatCurr(mTot.a)}</td><td className={`text-center font-bold ${cAch(getP(mTot.a, mTot.q))}`} style={(getP(mTot.a, mTot.q)) < 100 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(getP(mTot.a, mTot.q)) < 100 ? () => handleRsClick(0, 'MTD ACH - TOTAL', 'biz', 'ALL') : undefined}>{fmtAch(getP(mTot.a, mTot.q))}</td></tr>
                                     </tbody>
                                 </table>
                             </div>
@@ -1440,15 +1441,15 @@
                                     <thead><tr><th className="text-left w-1/4">Business</th><th className="text-right">Quota YTD</th><th className="text-right">ACH YTD</th><th>%</th><th>Grwt Avg</th><th>Grwt YTD</th></tr></thead>
                                     <tbody>
                                         <tr>
-                                            <td className="font-semibold">PHG</td><td className="text-right">{formatCurr(dMap.biz.PHG.q_ytd)}</td><td className="text-right">{formatCurr(dMap.biz.PHG.a_ytd)}</td><td className={`text-center font-bold ${cAch(getP(dMap.biz.PHG.a_ytd, dMap.biz.PHG.q_ytd))}`}>{getP(dMap.biz.PHG.a_ytd, dMap.biz.PHG.q_ytd).toFixed(2)}%</td>
+                                            <td className="font-semibold">PHG</td><td className="text-right">{formatCurr(dMap.biz.PHG.q_ytd)}</td><td className="text-right">{formatCurr(dMap.biz.PHG.a_ytd)}</td><td className={`text-center font-bold ${cAch(getP(dMap.biz.PHG.a_ytd, dMap.biz.PHG.q_ytd))}`}>{fmtAch(getP(dMap.biz.PHG.a_ytd, dMap.biz.PHG.q_ytd))}</td>
                                             <td className={`text-center ${cGrw(calcGrowth(dMap.biz.PHG.a_ytd/m, dMap.biz.PHG.a25_fy/12))}`} style={(calcGrowth(dMap.biz.PHG.a_ytd/m, dMap.biz.PHG.a25_fy/12)) < 0 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(calcGrowth(dMap.biz.PHG.a_ytd/m, dMap.biz.PHG.a25_fy/12)) < 0 ? () => handleRsClick(calcGrowth(dMap.biz.PHG.a_ytd/m, dMap.biz.PHG.a25_fy/12), 'Avg Growth - PHG', 'biz', 'PHG') : undefined}>{fGrw(calcGrowth(dMap.biz.PHG.a_ytd/m, dMap.biz.PHG.a25_fy/12))}</td><td className={`text-center ${cGrw(calcGrowth(dMap.biz.PHG.a_ytd, dMap.biz.PHG.a25_ytd))}`} style={(calcGrowth(dMap.biz.PHG.a_ytd, dMap.biz.PHG.a25_ytd)) < 0 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(calcGrowth(dMap.biz.PHG.a_ytd, dMap.biz.PHG.a25_ytd)) < 0 ? () => handleRsClick(calcGrowth(dMap.biz.PHG.a_ytd, dMap.biz.PHG.a25_ytd), 'YTD Growth - PHG', 'biz', 'PHG') : undefined}>{fGrw(calcGrowth(dMap.biz.PHG.a_ytd, dMap.biz.PHG.a25_ytd))}</td>
                                         </tr>
                                         <tr>
-                                            <td className="font-semibold">CHG</td><td className="text-right">{formatCurr(dMap.biz.CHG.q_ytd)}</td><td className="text-right">{formatCurr(dMap.biz.CHG.a_ytd)}</td><td className={`text-center font-bold ${cAch(getP(dMap.biz.CHG.a_ytd, dMap.biz.CHG.q_ytd))}`}>{getP(dMap.biz.CHG.a_ytd, dMap.biz.CHG.q_ytd).toFixed(2)}%</td>
+                                            <td className="font-semibold">CHG</td><td className="text-right">{formatCurr(dMap.biz.CHG.q_ytd)}</td><td className="text-right">{formatCurr(dMap.biz.CHG.a_ytd)}</td><td className={`text-center font-bold ${cAch(getP(dMap.biz.CHG.a_ytd, dMap.biz.CHG.q_ytd))}`}>{fmtAch(getP(dMap.biz.CHG.a_ytd, dMap.biz.CHG.q_ytd))}</td>
                                             <td className={`text-center ${cGrw(calcGrowth(dMap.biz.CHG.a_ytd/m, dMap.biz.CHG.a25_fy/12))}`} style={(calcGrowth(dMap.biz.CHG.a_ytd/m, dMap.biz.CHG.a25_fy/12)) < 0 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(calcGrowth(dMap.biz.CHG.a_ytd/m, dMap.biz.CHG.a25_fy/12)) < 0 ? () => handleRsClick(calcGrowth(dMap.biz.CHG.a_ytd/m, dMap.biz.CHG.a25_fy/12), 'Avg Growth - CHG', 'biz', 'CHG') : undefined}>{fGrw(calcGrowth(dMap.biz.CHG.a_ytd/m, dMap.biz.CHG.a25_fy/12))}</td><td className={`text-center ${cGrw(calcGrowth(dMap.biz.CHG.a_ytd, dMap.biz.CHG.a25_ytd))}`} style={(calcGrowth(dMap.biz.CHG.a_ytd, dMap.biz.CHG.a25_ytd)) < 0 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(calcGrowth(dMap.biz.CHG.a_ytd, dMap.biz.CHG.a25_ytd)) < 0 ? () => handleRsClick(calcGrowth(dMap.biz.CHG.a_ytd, dMap.biz.CHG.a25_ytd), 'YTD Growth - CHG', 'biz', 'CHG') : undefined}>{fGrw(calcGrowth(dMap.biz.CHG.a_ytd, dMap.biz.CHG.a25_ytd))}</td>
                                         </tr>
                                         <tr className="total-row">
-                                            <td>Total</td><td className="text-right">{formatCurr(yTot.q)}</td><td className="text-right">{formatCurr(yTot.a)}</td><td className={`text-center font-bold ${cAch(getP(yTot.a, yTot.q))}`}>{getP(yTot.a, yTot.q).toFixed(2)}%</td>
+                                            <td>Total</td><td className="text-right">{formatCurr(yTot.q)}</td><td className="text-right">{formatCurr(yTot.a)}</td><td className={`text-center font-bold ${cAch(getP(yTot.a, yTot.q))}`}>{fmtAch(getP(yTot.a, yTot.q))}</td>
                                             <td className={`text-center ${cGrw(calcGrowth(yTot.a/m, y25Tot.fy/12))}`} style={(calcGrowth(yTot.a/m, y25Tot.fy/12)) < 0 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(calcGrowth(yTot.a/m, y25Tot.fy/12)) < 0 ? () => handleRsClick(calcGrowth(yTot.a/m, y25Tot.fy/12), 'Avg Growth - TOTAL', 'biz', 'ALL') : undefined}>{fGrw(calcGrowth(yTot.a/m, y25Tot.fy/12))}</td><td className={`text-center ${cGrw(calcGrowth(yTot.a, y25Tot.ytd))}`} style={(calcGrowth(yTot.a, y25Tot.ytd)) < 0 ? {cursor:'pointer', textDecoration:'underline'} : {}} onClick={(calcGrowth(yTot.a, y25Tot.ytd)) < 0 ? () => handleRsClick(calcGrowth(yTot.a, y25Tot.ytd), 'YTD Growth - TOTAL', 'biz', 'ALL') : undefined}>{fGrw(calcGrowth(yTot.a, y25Tot.ytd))}</td>
                                         </tr>
                                     </tbody>
@@ -1656,7 +1657,8 @@
                     return chanMap[n];
                 };
                 const globOut25 = new Set(), globOut26 = new Set(), globMaster = new Set();
-                let globTx25 = 0, globTx26 = 0;
+                const globOut25Full = new Set(), globOut26Full = new Set();
+                let globTx25 = 0, globTx26 = 0, globTx25Full = 0, globTx26Full = 0;
 
                 (apiData.sales2025||[]).forEach(r=>{
                     if (!pass(r)) return;
@@ -1665,7 +1667,7 @@
                     if (!v) return;
                     const cl = getVal(r, kCluster);
                     const cust = String(getVal(r, kCust) || getVal(r, kCustName) || '').trim();
-                    if (b>=1 && b<=12) { const mo = monthly[b-1]; mo.s25 += v; mo.tx25++; if (cust) mo.out25.add(cust); }
+                    if (b>=1 && b<=12) { const mo = monthly[b-1]; mo.s25 += v; mo.tx25++; if (cust) { mo.out25.add(cust); globOut25Full.add(cust); } globTx25Full++; }
                     if (inPeriod(b)) {
                         const c = getChan(cl); c.s25 += v; c.tx25++; if (cust) c.out25.add(cust);
                         if (cust) globOut25.add(cust); globTx25++;
@@ -1678,7 +1680,7 @@
                     if (!v) return;
                     const cl = getVal(r, kCluster);
                     const cust = String(getVal(r, kCust) || getVal(r, kCustName) || '').trim();
-                    if (b>=1 && b<=12) { const mo = monthly[b-1]; mo.s26 += v; mo.tx26++; if (cust) mo.out26.add(cust); }
+                    if (b>=1 && b<=12) { const mo = monthly[b-1]; mo.s26 += v; mo.tx26++; if (cust) { mo.out26.add(cust); globOut26Full.add(cust); } globTx26Full++; }
                     if (inPeriod(b)) {
                         const c = getChan(cl); c.s26 += v; c.tx26++; if (cust) c.out26.add(cust);
                         if (cust) globOut26.add(cust); globTx26++;
@@ -1704,18 +1706,18 @@
                 const masterCountGlobal = globMaster.size || 1;
 
                 const derive = (o, masterCount) => {
-                    const growth = o.s25 > 0 ? ((o.s26/o.s25)-1)*100 : (o.s26 > 0 ? 100 : -100);
-                    const ach = o.target > 0 ? (o.s26/o.target)*100 : 0;
+                    const growth = o.s25 > 0 ? ((o.s26/o.s25)-1)*100 : NaN;
+                    const ach = o.target > 0 ? (o.s26/o.target)*100 : NaN;
                     const gap = o.s26 - o.target;
                     const o25 = o.out25 instanceof Set ? o.out25.size : (o.out25||0);
                     const o26 = o.out26 instanceof Set ? o.out26.size : (o.out26||0);
-                    const outG = o25 > 0 ? ((o26/o25)-1)*100 : (o26 > 0 ? 100 : 0);
+                    const outG = o25 > 0 ? ((o26/o25)-1)*100 : NaN;
                     const a25 = o25 > 0 ? (o.tx25||0)/o25 : 0;
                     const a26 = o26 > 0 ? (o.tx26||0)/o26 : 0;
-                    const aG = a25 > 0 ? ((a26/a25)-1)*100 : (a26 > 0 ? 100 : 0);
+                    const aG = a25 > 0 ? ((a26/a25)-1)*100 : NaN;
                     const m25 = masterCount > 0 ? (o.tx25||0)/masterCount : 0;
                     const m26 = masterCount > 0 ? (o.tx26||0)/masterCount : 0;
-                    const mG = m25 > 0 ? ((m26/m25)-1)*100 : (m26 > 0 ? 100 : 0);
+                    const mG = m25 > 0 ? ((m26/m25)-1)*100 : NaN;
                     return Object.assign({}, o, {growth, ach, gap, out25c:o25, out26c:o26, outG, a25, a26, aG, m25, m26, mG});
                 };
                 const monthlyRows = monthly.map(mo=>derive(mo, masterCountGlobal));
@@ -1723,8 +1725,8 @@
                     s25: monthlyRows.reduce((a,r)=>a+r.s25,0),
                     s26: monthlyRows.reduce((a,r)=>a+r.s26,0),
                     target: monthlyRows.reduce((a,r)=>a+r.target,0),
-                    out25: globOut25.size, out26: globOut26.size,
-                    tx25: globTx25, tx26: globTx26
+                    out25: globOut25Full.size, out26: globOut26Full.size,
+                    tx25: globTx25Full, tx26: globTx26Full
                 }, masterCountGlobal);
                 const channelRows = Object.values(chanMap).map(c=>derive(c, c.master instanceof Set ? c.master.size : masterCountGlobal)).sort((a,b)=>b.s25-a.s25);
                 const grandC = derive({
@@ -1799,31 +1801,33 @@
                 const omap = {};
                 (apiData.sales2025||[]).forEach(r=>{
                     if (!passF(r)) return;
-                    const b25 = parseInt(getVal(r, kBulan)) || 0; if (periodMonths.indexOf(b25) < 0) return;
+                    const b25 = parseInt(getVal(r, kBulan)) || 0; if (b25 < 1 || b25 > 12) return;
                     const v = parseNum(getVal(r, kSales)); if (!v) return;
                     const code = String(getVal(r,kCust)||'').trim();
                     const name = String(getVal(r,kCustName)||code||'-').trim().toUpperCase();
                     const key = code || name; if (!key) return;
-                    if (!omap[key]) omap[key] = {code: code||'-', name, ly:0, cy:0};
-                    omap[key].ly += v;
+                    if (!omap[key]) omap[key] = {code: code||'-', name, ly:0, cy:0, fy25:0, ytd26:0};
+                    omap[key].fy25 += v;
+                    if (periodMonths.indexOf(b25) >= 0) omap[key].ly += v;
                 });
                 (apiData.sales2026||[]).forEach(r=>{
                     if (!passF(r)) return;
                     const b = parseInt(getVal(r, kBulan)) || 0;
-                    if (periodMonths.indexOf(b) < 0) return;
+                    if (b < 1 || b > 12) return;
                     const v = parseNum(getVal(r, kSales)); if (!v) return;
                     const code = String(getVal(r,kCust)||'').trim();
                     const name = String(getVal(r,kCustName)||code||'-').trim().toUpperCase();
                     const key = code || name; if (!key) return;
-                    if (!omap[key]) omap[key] = {code: code||'-', name, ly:0, cy:0};
-                    omap[key].cy += v;
+                    if (!omap[key]) omap[key] = {code: code||'-', name, ly:0, cy:0, fy25:0, ytd26:0};
+                    if (b <= upToMonth) omap[key].ytd26 += v;
+                    if (periodMonths.indexOf(b) >= 0) omap[key].cy += v;
                 });
                 const details = [];
                 Object.keys(omap).forEach(k=>{
                     const o = omap[k];
-                    const avg25 = o.ly / nMonths;
-                    const avg26 = o.cy / nMonths;
-                    const avgGrowth = avg25 > 0 ? ((avg26/avg25)-1)*100 : (o.cy > 0 ? 100 : -100);
+                    const avg25 = (o.fy25 || 0) / 12;
+                    const avg26 = (o.ytd26 || 0) / Math.max(1, upToMonth);
+                    const avgGrowth = calcGrowth(avg26, avg25);
                     if (o.ly > 0 || o.cy > 0) {
                         details.push({code:o.code, name:o.name, ly:o.ly, cy:o.cy, avg25, avg26, avgGrowth, growth: calcGrowth(o.cy, o.ly), diff:o.cy-o.ly});
                     }
@@ -1836,10 +1840,10 @@
 
             if (!apiData || !tables) return <div className="p-8 text-center text-gray-500 font-bold bg-white shadow rounded border">Data tidak tersedia.</div>;
 
-            const fmtPct = (v) => (isFinite(v) ? v : 0).toFixed(2) + '%';
+            const fmtPct = (v) => isFinite(v) ? v.toFixed(2) + '%' : 'n/a';
             const fmtGap = (v) => v < 0 ? `(${formatCurr(Math.abs(v))})` : formatCurr(v);
             const fmtItem = (v) => v > 0 ? (Math.round(v*100)/100).toLocaleString('en-US',{minimumFractionDigits:2, maximumFractionDigits:2}) : '-';
-            const clsPct = (v) => v < 0 ? 'text-red-600 font-black' : 'text-green-700 font-black';
+            const clsPct = (v) => !isFinite(v) ? 'text-gray-500 font-black' : (v < 0 ? 'text-red-600 font-black' : 'text-green-700 font-black');
             const gapCls = (v) => v < 0 ? 'text-red-600 font-bold' : 'text-green-700 font-bold';
             const BLUE = '#dbeafe', BLUE2 = '#bfdbfe', ORANGE = '#fdba74', ORANGE2 = '#fed7aa', YELLOW = '#fde68a', YELLOW2 = '#fef3c7', YELLOW3 = '#fcd34d';
 
@@ -2380,7 +2384,7 @@
                         let d = bMap[bz][k];
                         let avgYtd26 = d.y26 / m; let avg25 = d.f25 / 12; let avgYtd25 = d.y25 / m; 
                         return { brand: k, div: d.div, y26: d.y26, avgYtd26, f25: d.f25, avg25, y25: d.y25, avgYtd25, mtd26: d.mtd26, mtd25: d.mtd25, avgGrwt: calcGrowth(avgYtd26, avg25), ytdGrwt: calcGrowth(d.y26, d.y25), mtdGrwt: calcGrowth(d.mtd26, d.mtd25) };
-                    }).sort((a,b) => b.f25 - a.f25).slice(0, 10);
+                    }).sort((a,b) => (viewMode === 'MTD' ? b.mtd26 - a.mtd26 : b.y26 - a.y26)).slice(0, 10);
                 };
 
                 return { chg: buildParetoBrand('CHG'), phg: buildParetoBrand('PHG'), mName };
@@ -2563,19 +2567,19 @@
                     let sales = parseNum(getVal(r, kSales));
                     let key = code || name;
                     if (!key) return;
-                    if (!map26[key]) map26[key] = { sales: 0 };
+                    if (!map26[key]) map26[key] = { code, name, dist: String(getVal(r, kDist) || 'OTHERS').toUpperCase(), sales: 0 };
                     map26[key].sales += sales;
                 });
                 let details = [];
-                Object.keys(map25).forEach(key => {
-                    let ly = map25[key].sales || 0;
+                Array.from(new Set([...Object.keys(map25), ...Object.keys(map26)])).forEach(key => {
+                    let ly = map25[key] ? (map25[key].sales || 0) : 0;
                     let cy = map26[key] ? map26[key].sales : 0;
                     let diff = cy - ly;
                     if (ly > 0 || cy > 0) {
                         details.push({
-                            code: map25[key].code || '-',
-                            name: map25[key].name || '-',
-                            dist: map25[key].dist || '-',
+                            code: (map25[key] && map25[key].code) || (map26[key] && map26[key].code) || '-',
+                            name: (map25[key] && map25[key].name) || (map26[key] && map26[key].name) || '-',
+                            dist: (map25[key] && map25[key].dist) || (map26[key] && map26[key].dist) || '-',
                             lySales: ly,
                             cySales: cy,
                             diff: diff
@@ -2609,7 +2613,7 @@
 
                     if(city && city !== 'UNDEFINED' && city !== '') {
                         if(!cMap[city]) cMap[city] = { y26:0, y25:0, f25:0, mtd26:0, mtd25:0, reach: new Set(), reachMtd: new Set() };
-                        if(cust && sales > 0) { cMap[city].reach.add(cust); if(bln === m && !is2025) cMap[city].reachMtd.add(cust); }
+                        if(cust && sales > 0 && !is2025 && bln <= m) { cMap[city].reach.add(cust); if(bln === m) cMap[city].reachMtd.add(cust); }
 
                         if(is2025) {
                             cMap[city].f25 += sales; if(bln <= m) cMap[city].y25 += sales; if(bln === m) cMap[city].mtd25 += sales;
@@ -2905,7 +2909,7 @@
                         
                         if (!productMap[key]) {
                             productMap[key] = {
-                                prodCode, prodName,
+                                prodCode, prodName, bizType: detectBizType(r),
                                 lySales: 0, mtdSales: 0,
                                 fy2025Sales: 0, fy2026Sales: 0
                             };
@@ -2937,7 +2941,7 @@
                         
                         if (!productMap[key]) {
                             productMap[key] = {
-                                prodCode, prodName,
+                                prodCode, prodName, bizType: detectBizType(r),
                                 lySales: 0, mtdSales: 0,
                                 fy2025Sales: 0, fy2026Sales: 0
                             };
@@ -2956,7 +2960,7 @@
                         let p = productMap[key];
                         let currSales = viewMode === 'MTD' ? p.mtdSales : p.fy2026Sales;
                         return {
-                            bizType: (dist && (dist.toUpperCase().includes('APL') || dist.toUpperCase().includes('ANUGERAH') || dist.toUpperCase().includes('KFT'))) ? 'PHG' : 'CHG',
+                            bizType: p.bizType || 'UNKNOWN',
                             dist: dist || '-',
                             outletCode,
                             outletName,
@@ -3640,7 +3644,8 @@
                     let requiredStockValue = requiredStockUnit * estimatedPrice;
 
                     let targetFYUnit = d.targetFy > 0 ? (d.targetFy / estimatedPrice) : 0;
-                    let remainingTargetUnit = targetFYUnit - d.ytdQty; 
+                    let soldUnitEst = d.ytdQty > 0 ? d.ytdQty : (estimatedPrice > 0 ? d.ytdSalesRp / estimatedPrice : 0);
+                    let remainingTargetUnit = targetFYUnit - soldUnitEst; 
                     let orderForEOY = remainingTargetUnit > d.stockUnit ? Math.round(remainingTargetUnit - d.stockUnit) : 0;
                     let estEOYValue = orderForEOY * estimatedPrice;
 
@@ -3828,9 +3833,11 @@
                     const d = getDist(r);
                     if (!distMap[d]) distMap[d] = {s25:0,s26:0,target:0,out25:new Set(),out26:new Set()};
                     let t = parseNum(getVal(r,kTargetFinal));
-                    if (!t) { t = 0; mNames.forEach((n)=>{ t += parseNum(getVal(r,[`sum of quota ${n.toLowerCase()}`,`quota ${n.toLowerCase()}`]))||0; }); }
-                    if (isMtd) { let tm = parseNum(getVal(r,[`sum of quota ${mName.toLowerCase()}`,`quota ${mName.toLowerCase()}`]))||0; distMap[d].target += (tm || t/12); totTarget += (tm || t/12); }
-                    else { distMap[d].target += t; totTarget += t; }
+                    let monthlyQuota = mNames.map((n)=>{ let raw = getVal(r,[`sum of quota ${n.toLowerCase()}`,`quota ${n.toLowerCase()}`,`target ${n.toLowerCase()}`]); return { exists: raw !== undefined && raw !== null && raw !== '', value: parseNum(raw) }; });
+                    let hasMonthlyQuota = monthlyQuota.some(q=>q.exists);
+                    if (!t && hasMonthlyQuota) { t = monthlyQuota.reduce((a,q)=>a+q.value,0); }
+                    let targetPeriod = hasMonthlyQuota ? (isMtd ? monthlyQuota[m-1].value : monthlyQuota.slice(0,m).reduce((a,q)=>a+q.value,0)) : (isMtd ? t/12 : t*m/12);
+                    distMap[d].target += targetPeriod; totTarget += targetPeriod;
                 });
 
                 const outlets = Object.values(outMap);
@@ -3843,10 +3850,10 @@
                 // Distributor ranking
                 const distRows = Object.entries(distMap).map(([d,v])=>({
                     dist:d, s25:v.s25, s26:v.s26, target:v.target,
-                    ach: v.target>0 ? v.s26/v.target*100 : 0,
-                    growth: v.s25>0 ? (v.s26/v.s25-1)*100 : (v.s26>0?100:-100),
+                    ach: v.target>0 ? v.s26/v.target*100 : NaN,
+                    growth: v.s25>0 ? (v.s26/v.s25-1)*100 : NaN,
                     out25:v.out25.size, out26:v.out26.size,
-                    outG: v.out25.size>0 ? (v.out26.size/v.out25.size-1)*100 : (v.out26.size>0?100:0)
+                    outG: v.out25.size>0 ? (v.out26.size/v.out25.size-1)*100 : NaN
                 })).sort((a,b)=>a.ach-b.ach);
 
                 // NPD speed of distribution
@@ -3859,16 +3866,16 @@
                         const nm = String(getVal(r,kName)||'').toUpperCase();
                         if (nm.includes(k) || k.includes(nm)) {
                             const b = parseInt(getVal(r,kBulan))||0; const v = parseNum(getVal(r,kSales));
-                            if (v > 0 && b>=1 && b<=12) { firstIdx = Math.min(firstIdx, 12+b); aoSet.add(String(getVal(r,kCust)||getVal(r,kCustName)||'')); if (b<=m) omset += v; }
+                            if (v > 0 && b>=1 && b<=m) { firstIdx = Math.min(firstIdx, 12+b); aoSet.add(String(getVal(r,kCust)||getVal(r,kCustName)||'')); omset += v; }
                         }
                     });
                     const monthsActive = firstIdx===99 ? 0 : Math.max(1, (12+m)-firstIdx+1);
                     return { name:k, firstMonth: firstIdx===99?'-':mNames[(firstIdx-1)%12], monthsActive, ao: aoSet.size, omset };
                 }).filter(n=>n.monthsActive>0);
 
-                const ach = totTarget>0 ? tot26/totTarget*100 : 0;
-                const growth = tot25>0 ? (tot26/tot25-1)*100 : 0;
-                const outG = out25Set.size>0 ? (out26Set.size/out25Set.size-1)*100 : 0;
+                const ach = totTarget>0 ? tot26/totTarget*100 : NaN;
+                const growth = tot25>0 ? (tot26/tot25-1)*100 : NaN;
+                const outG = out25Set.size>0 ? (out26Set.size/out25Set.size-1)*100 : NaN;
                 return { outlets, lost, active, distRows, ach, growth, outG, tot25, tot26, totTarget, lostCount: lost.length, paretoCount, totalCy, npdSpeed, out25: out25Set.size, out26: out26Set.size };
             }, [apiData, m, mode, fDist, fCluster, fDiv]);
 
@@ -3891,7 +3898,7 @@
             if (!apiData || !data) return <div className="p-8 text-center text-gray-500 font-bold bg-white shadow rounded border">Data tidak tersedia.</div>;
 
             const rag = (v, isAch) => isAch ? (v>=95?'#16a34a':(v>=80?'#d97706':'#dc2626')) : (v>=0?'#16a34a':'#dc2626');
-            const fmtPct = (v) => (isFinite(v)?v:0).toFixed(2)+'%';
+            const fmtPct = (v) => isFinite(v) ? v.toFixed(2)+'%' : 'n/a';
             const clsPct = (v) => v<0 ? 'text-red-600 font-bold' : 'text-green-700 font-bold';
 
             return (
