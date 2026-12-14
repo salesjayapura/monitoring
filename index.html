@@ -4157,6 +4157,7 @@
             const [apiData, setApiData] = useState(null);
             const [isLoading, setIsLoading] = useState(true);
             const [errorMsg, setErrorMsg] = useState(null);
+            const [lastUpdated, setLastUpdated] = useState(null);
             
             const [searchOutlet, setSearchOutlet] = useState('');
             const [isGlobalDropdownOpen, setIsGlobalDropdownOpen] = useState(false);
@@ -4165,13 +4166,15 @@
             const [filterDivisi, setFilterDivisi] = useState('ALL');
             const [filterDistributor, setFilterDistributor] = useState('ALL');
 
-            useEffect(() => { 
+            const loadSpreadsheetData = () => {
                 setIsLoading(true); setErrorMsg(null);
-                fetch(API_URL).then(res => { if (!res.ok) throw new Error("HTTP Status " + res.status); return res.json(); })
-                .then(res => { if(res && res.status === 'success' && res.data) { setApiData(res.data); } else { setErrorMsg(res?.message || "Format respons server tidak sesuai."); } })
+                fetch(API_URL + '?t=' + Date.now(), { cache: 'no-store' }).then(res => { if (!res.ok) throw new Error("HTTP Status " + res.status); return res.json(); })
+                .then(res => { if(res && res.status === 'success' && res.data) { setApiData(res.data); setLastUpdated(new Date()); } else { setErrorMsg(res?.message || "Format respons server tidak sesuai."); } })
                 .catch((err) => { console.error("Gagal memuat API:", err); setErrorMsg("Gagal terhubung ke Google Apps Script: " + err.message); })
                 .finally(() => setIsLoading(false));
-            }, []);
+            };
+
+            useEffect(() => { loadSpreadsheetData(); }, []);
 
             useEffect(() => {
                 const handleClickOutside = (event) => { if (globalDropdownRef.current && !globalDropdownRef.current.contains(event.target)) { setIsGlobalDropdownOpen(false); } };
@@ -4206,14 +4209,14 @@
                                 </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2 justify-center sm:justify-end">
-                                {isLoading ? <span className="text-amber-400 text-xs font-bold">Memuat...</span> : errorMsg ? <span className="text-red-400 text-xs font-bold">Error</span> : <span className="text-emerald-400 hidden lg:inline text-xs font-bold">Terhubung</span>}
+                                {isLoading ? <span className="text-amber-400 text-xs font-bold">Memuat...</span> : errorMsg ? <span className="text-red-400 text-xs font-bold">Error</span> : <span className="text-emerald-400 hidden lg:inline text-xs font-bold">Terhubung ke Spreadsheet{lastUpdated ? ' · ' + lastUpdated.toLocaleTimeString('id-ID') : ''}</span>}
                                 <div className="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-700">
                                     <span className="text-xs font-bold text-amber-400">Bulan:</span>
                                     <select value={filters.month} onChange={(e) => setFilters({...filters, month: e.target.value})} className="bg-slate-900 text-white text-xs font-bold rounded px-2 py-1 border border-slate-700">
                                         {[1,2,3,4,5,6,7,8,9,10,11,12].map(m => <option key={m} value={m}>Bln {m}</option>)}
                                     </select>
                                 </div>
-                                <button onClick={() => window.location.reload()} className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold flex items-center gap-1 border border-slate-700" title="Refresh Data">
+                                <button onClick={loadSpreadsheetData} className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold flex items-center gap-1 border border-slate-700" title="Refresh Data">
                                     <span className={isLoading ? "animate-spin inline-block" : "inline-block"}>↻</span>
                                 </button>
                                 {activeTab !== 'upload' && (
@@ -4277,7 +4280,7 @@
                                 <h3 className="text-base md:text-lg font-bold mb-2">⚠️ Peringatan Server / Koneksi</h3>
                                 <p className="text-xs md:text-sm mb-4">{errorMsg}</p>
                                 <p className="text-[10px] md:text-xs text-gray-600 mb-4">Aplikasi tetap dapat digunakan untuk mengunggah file data baru via menu <b>Upload</b>.</p>
-                                <button onClick={() => window.location.reload()} className="px-4 py-2 bg-amber-600 text-white font-bold rounded text-xs md:text-sm">Coba Muat Ulang</button>
+                                <button onClick={loadSpreadsheetData} className="px-4 py-2 bg-amber-600 text-white font-bold rounded text-xs md:text-sm">Coba Muat Ulang</button>
                             </div>
                         ) : activeTab === 'presenter' ? <BusinessReviewParentView apiData={apiData} globalMonth={filters.month} /> :
                             activeTab === 'summary' ? <SummaryView apiData={apiData} month={filters.month} /> :
