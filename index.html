@@ -4151,6 +4151,133 @@
             );
         };
 
+        const AIInsightPanel = ({ apiData, month, activeTab }) => {
+            const analysis = useMemo(() => {
+                if (!apiData) return null;
+                const m = Math.max(1, Math.min(12, parseInt(month) || 12));
+                const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+                const salesOf = r => parseNum(r['Sum of Sales']);
+                const monthOf = r => parseInt(r.Bulan) || 0;
+                const sum = rows => rows.reduce((a,r)=>a+salesOf(r),0);
+                const s25 = apiData.sales2025 || [], s26 = apiData.sales2026 || [], tg = apiData.target2026 || [], stock = apiData.stock || [];
+                const y25rows = s25.filter(r=>monthOf(r)<=m), y26rows = s26.filter(r=>monthOf(r)<=m);
+                const y25=sum(y25rows), y26=sum(y26rows), fy25=sum(s25);
+                const target = tg.reduce((a,r)=>a+monthNames.slice(0,m).reduce((x,mn)=>x+parseNum(r['Sum of Quota '+mn]),0),0);
+                const ach = target>0 ? y26/target*100 : NaN;
+                const growth = y25>0 ? (y26/y25-1)*100 : NaN;
+                const avgGrowth = fy25>0 ? ((y26/m)/(fy25/12)-1)*100 : NaN;
+                const dimRows = (field, label) => {
+                    const map={};
+                    y25rows.forEach(r=>{const k=String(r[field]||'UNKNOWN'); map[k]=map[k]||{name:k,s25:0,s26:0}; map[k].s25+=salesOf(r);});
+                    y26rows.forEach(r=>{const k=String(r[field]||'UNKNOWN'); map[k]=map[k]||{name:k,s25:0,s26:0}; map[k].s26+=salesOf(r);});
+                    return Object.values(map).map(x=>({...x,label,delta:x.s26-x.s25,share:y26?x.s26/y26*100:0})).sort((a,b)=>b.delta-a.delta);
+                };
+                const dims = {
+                    presenter: dimRows('Cluster','Cluster'), summary: dimRows('Cluster','Cluster'),
+                    brandsummary: dimRows('Brand','Brand'), divsummary: dimRows('Division','Division'),
+                    dashboard: dimRows('Cluster','Cluster'), pareto: dimRows('Brand','Brand'),
+                    city: dimRows('Kota_Kab','Kota/Kab'), outlets: dimRows('Cluster','Cluster'),
+                    npd: dimRows('Brand','Brand'), forecast: dimRows('Division','Division'),
+                    kpi: dimRows('Cluster','Cluster'), action: dimRows('Cluster','Cluster')
+                };
+                const rows = dims[activeTab] || dims.summary;
+                const best = rows[0], worst = rows[rows.length-1];
+                const activeMap={}, active25Map={}, pairMap={}, mcPairMap={}, mcActiveMap={};
+                y26rows.forEach(r=>{const c=String(r.Customer_Code||r.Customer_Name||''); activeMap[c]=(activeMap[c]||0)+salesOf(r); const p=c+'|'+String(r.Product_Name||''); pairMap[p]=(pairMap[p]||0)+salesOf(r); if(String(r.Remarks||'')==='Master Call'){mcActiveMap[c]=(mcActiveMap[c]||0)+salesOf(r); mcPairMap[p]=(mcPairMap[p]||0)+salesOf(r);}});
+                y25rows.forEach(r=>{const c=String(r.Customer_Code||r.Customer_Name||''); active25Map[c]=(active25Map[c]||0)+salesOf(r);});
+                const activeCodes=new Set(Object.keys(activeMap).filter(k=>activeMap[k]>0));
+                const active25Codes=new Set(Object.keys(active25Map).filter(k=>active25Map[k]>0));
+                const masterNames=new Set(tg.map(r=>String(r.Outlet||'').trim().toUpperCase()).filter(Boolean));
+                const activeNames=new Set(y26rows.filter(r=>activeCodes.has(String(r.Customer_Code||r.Customer_Name||''))).map(r=>String(r.Customer_Name||'').trim().toUpperCase()).filter(Boolean));
+                const verified=[...activeNames].filter(n=>masterNames.has(n)).length;
+                const outside=[...activeNames].filter(n=>!masterNames.has(n)).length;
+                const pairs=Object.values(pairMap).filter(v=>v>0).length;
+                const mcActive=Object.values(mcActiveMap).filter(v=>v>0).length;
+                const mcPairs=Object.values(mcPairMap).filter(v=>v>0).length;
+                const assortment=activeCodes.size?pairs/activeCodes.size:0;
+                const mcAssortment=mcActive?mcPairs/mcActive:0;
+                const productivity=activeCodes.size?y26/activeCodes.size/m:0;
+                const lost=[...active25Codes].filter(c=>!activeCodes.has(c)).length;
+                const retained=[...active25Codes].filter(c=>activeCodes.has(c)).length;
+                const newOutlets=[...activeCodes].filter(c=>!active25Codes.has(c)).length;
+                const custMap={}; y26rows.forEach(r=>{const k=String(r.Customer_Name||'UNKNOWN'); custMap[k]=(custMap[k]||0)+salesOf(r);});
+                const top10=Object.values(custMap).sort((a,b)=>b-a).slice(0,10).reduce((a,v)=>a+v,0);
+                const concentration=y26?top10/y26*100:0;
+                const npdNames=['ENERVON FIZZ','ENERVON KIDS','NATUR-E ADVANCED','NATUR-E COLLA BITES','NATUR-E COLLAFIBE','NATUR-E WHITE','PARATUSIN DMP','VICEE FUN','DECOLGEN INHALER','DIVI LAB'];
+                const npd=npdNames.map(name=>{const rr=y26rows.filter(r=>String(r.Product_Name||'').toUpperCase().includes(name)); const ao=new Set(rr.filter(r=>salesOf(r)>0).map(r=>String(r.Customer_Code||r.Customer_Name||''))).size; return {name,ao,omset:sum(rr),reach:masterNames.size?ao/masterNames.size*100:0};}).sort((a,b)=>b.omset-a.omset);
+                const stockValue=stock.reduce((a,r)=>a+parseNum(r.VAL),0);
+                const avgMonthly=m?y26/m:0;
+                const stockCover=avgMonthly?stockValue/avgMonthly:0;
+                const rp=v=>'Rp'+formatCurr(Math.round(v));
+                const pct=v=>isFinite(v)?(v>0?'+':'')+v.toFixed(1)+'%':'n/a';
+                const tabNames={presenter:'Business Review',summary:'Summary',brandsummary:'Brand Summary',divsummary:'Division Summary',dashboard:'Report Sales',pareto:'Pareto Brand',city:'Big City Papua',outlets:'Buying Outlets',npd:'NPD Monitor',forecast:'Forecast',kpi:'KPI',action:'Action Board'};
+                const focus={
+                    presenter:'Fokus menu ini adalah keputusan bisnis: target, growth, coverage, dan risiko terbesar.',
+                    summary:'Fokus menu ini adalah pace target dan channel yang paling menentukan gap.',
+                    brandsummary:'Fokus menu ini adalah brand penopang dan penekan, dibaca dari dampak rupiah, bukan persen kecil.',
+                    divsummary:'Fokus menu ini adalah division yang menciptakan atau menggerus pertumbuhan.',
+                    dashboard:'Fokus menu ini adalah eksekusi outlet dan segment yang harus dikejar tim lapangan.',
+                    pareto:'Fokus menu ini adalah konsentrasi brand dan ketergantungan pada kontributor terbesar.',
+                    city:'Fokus menu ini adalah kota/kabupaten dengan dampak rupiah terbesar dan coverage yang tertinggal.',
+                    outlets:'Fokus menu ini adalah kualitas buying outlet: retained, lost, new, reach, dan productivity.',
+                    npd:'Fokus menu ini adalah distribusi NPD: AO, reach, omset, dan produktivitas per outlet.',
+                    forecast:'Fokus menu ini adalah kecukupan stok terhadap run-rate dan risiko overstock atau stock-out.',
+                    kpi:'Fokus menu ini adalah kesehatan KPI distribusi secara utuh, bukan sales saja.',
+                    action:'Fokus menu ini adalah mengubah gap menjadi owner, segment, nilai peluang, dan tanggal cek.'
+                };
+                const positive = best && best.delta>0 ? `${best.label} ${best.name} menjadi penopang terbesar dengan delta ${rp(best.delta)} dan share ${best.share.toFixed(1)}%.` : 'Belum ada segment dengan delta positif yang cukup kuat pada dimensi menu ini.';
+                const negative = worst && worst.delta<0 ? `${worst.label} ${worst.name} menjadi penekan terbesar dengan delta ${rp(worst.delta)}.` : 'Tidak ada penekan besar pada dimensi menu ini; risiko utama bergeser ke pace target dan kualitas coverage.';
+                const cause = `Mesin distribusi: ${activeCodes.size} outlet aktif, retained ${retained}, lost ${lost}, new ${newOutlets}. Reach master terverifikasi ${verified}/${masterNames.size} (${masterNames.size?(verified/masterNames.size*100).toFixed(1):'0.0'}%), sedangkan ${outside} outlet aktif berada di luar master sehingga master data perlu dibersihkan sebelum reach dijadikan KPI final. Assortment ${assortment.toFixed(2)} SKU/outlet, assortment Master Call ${mcAssortment.toFixed(2)}, productivity ${rp(productivity)}/outlet/bulan. Konsentrasi Top 10 customer ${concentration.toFixed(1)}% menunjukkan risiko ketergantungan yang harus diawasi.`;
+                const npdText = npd[0] ? `NPD terkuat ${npd[0].name}: ${npd[0].ao} AO, reach ${npd[0].reach.toFixed(1)}%, omset ${rp(npd[0].omset)}. NPD dengan reach rendah tetapi omset per AO baik harus diekspansi selektif ke outlet Master Call yang relevan.` : 'Data NPD belum terbaca pada periode ini.';
+                const stockText = `Stock cover total ${stockCover.toFixed(2)} bulan dari nilai stok ${rp(stockValue)}. Cover total yang terlihat aman belum tentu sehat bila terkonsentrasi pada item lambat; item cover tinggi harus dibekukan pembeliannya sampai ada order terkonfirmasi, sedangkan item cepat dengan cover rendah harus diprioritaskan replenishment-nya.`;
+                const actions=[
+                    `1. Kejar segment penekan ${worst?worst.name:'terlemah'} lebih dulu: audit outlet lost bernilai besar, pisahkan masalah coverage, assortment, dan order frequency, lalu tetapkan owner serta cek mingguan. Nilai yang harus dipulihkan minimal ${rp(Math.abs(worst?worst.delta:0))}.`,
+                    `2. Lindungi penopang ${best?best.name:'terkuat'}: pastikan outlet kontributor utama tetap aktif, assortment Master Call tidak turun dari ${mcAssortment.toFixed(2)}, dan stok item cepat tersedia.`,
+                    `3. Bersihkan master outlet: validasi ${outside} outlet aktif di luar master dan ${Math.max(0,masterNames.size-verified)} master tanpa match aktif, supaya reach, target outlet, dan action lapangan memakai denominator yang sama.`,
+                    `4. Tutup gap target ${rp(Math.abs(y26-target))} lewat pipeline outlet/segment bernama, bukan target umum: confirmed, probable, dan stretch harus dipisah dengan tanggal closing.`
+                ];
+                return {m,tabName:tabNames[activeTab]||'Dashboard',focus:focus[activeTab]||focus.summary,y26,target,ach,growth,avgGrowth,positive,negative,cause,npdText,stockText,actions,rp,pct};
+            }, [apiData, month, activeTab]);
+            if (!analysis) return null;
+            return (
+                <section className="mt-6 bg-slate-950 text-white rounded-2xl border border-violet-800 shadow-xl overflow-hidden no-print">
+                    <div className="px-5 py-4 bg-gradient-to-r from-violet-950 via-slate-900 to-slate-950 border-b border-violet-900 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 className="text-base sm:text-lg font-black">🤖 AI Analyst Push Limits — {analysis.tabName}</h2>
+                            <p className="text-xs text-violet-200">Skill tertanam: ahli Excel & audit data, analis bisnis, sales lapangan, distribusi, dan manajemen. Analisa dihitung dari data spreadsheet periode YTD s.d. bulan {analysis.m}.</p>
+                        </div>
+                        <span className="text-[10px] font-black bg-violet-600 px-2.5 py-1 rounded-full">ANALISA + PENYEBAB + LANGKAH</span>
+                    </div>
+                    <div className="p-5 grid lg:grid-cols-2 gap-4 text-sm leading-relaxed">
+                        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                            <h3 className="font-black text-amber-300 mb-2">Kesimpulan</h3>
+                            <p>{analysis.focus}</p>
+                            <p className="mt-2">Sales YTD <b>{analysis.rp(analysis.y26)}</b>, achievement <b>{isFinite(analysis.ach)?analysis.ach.toFixed(1)+'%':'n/a'}</b>, growth <b>{analysis.pct(analysis.growth)}</b>, AVG Growth <b>{analysis.pct(analysis.avgGrowth)}</b>, gap target <b>{analysis.rp(analysis.y26-analysis.target)}</b>.</p>
+                        </div>
+                        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                            <h3 className="font-black text-emerald-300 mb-2">Yang Positif</h3>
+                            <p>{analysis.positive}</p>
+                            <p className="mt-2">{analysis.npdText}</p>
+                        </div>
+                        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                            <h3 className="font-black text-red-300 mb-2">Yang Minus</h3>
+                            <p>{analysis.negative}</p>
+                            <p className="mt-2">{analysis.stockText}</p>
+                        </div>
+                        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                            <h3 className="font-black text-sky-300 mb-2">Penyebab</h3>
+                            <p>{analysis.cause}</p>
+                        </div>
+                        <div className="lg:col-span-2 bg-violet-950/60 border border-violet-800 rounded-xl p-4">
+                            <h3 className="font-black text-violet-200 mb-2">Langkah Perbaikan Prioritas</h3>
+                            <ul className="space-y-2">{analysis.actions.map((a,i)=><li key={i}>{a}</li>)}</ul>
+                            <p className="text-xs text-slate-400 mt-3">Catatan data: effective call, strike rate, drop size, order frequency, OOS, fill rate, expiry, dan piutang belum tersedia di spreadsheet, jadi penyebab eksekusi lapangan tetap harus divalidasi tim sebelum dijadikan keputusan final.</p>
+                        </div>
+                    </div>
+                </section>
+            );
+        };
+
         const App = () => {
             const [activeTab, setActiveTab] = useState('presenter'); 
             const [filters, setFilters] = useState({ month: '5' }); 
@@ -4296,6 +4423,7 @@
                                                         activeTab === 'action' ? <ActionBoardView apiData={apiData} month={filters.month} /> :
                             null
                         }
+                        {apiData && !isLoading && <AIInsightPanel apiData={apiData} month={filters.month} activeTab={activeTab} />}
                     </main>
 
                     <footer className="bg-slate-900 text-slate-400 py-6 border-t border-slate-800 text-center text-xs no-print w-full">
