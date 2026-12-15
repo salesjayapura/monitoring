@@ -11,6 +11,7 @@
     <script crossorigin src="https://unpkg.com/react-is@18.2.0/umd/react-is.production.min.js"></script>
     <script crossorigin src="https://cdn.jsdelivr.net/npm/recharts@2.12.7/umd/Recharts.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -4151,6 +4152,138 @@
             );
         };
 
+        const UploadDataView = ({ apiData, onUploaded }) => {
+            const [year, setYear] = useState(2026);
+            const [month, setMonth] = useState(12);
+            const [adminCode, setAdminCode] = useState('');
+            const [preview, setPreview] = useState(null);
+            const [status, setStatus] = useState('');
+            const [busy, setBusy] = useState(false);
+            const targetColumns = ['Bulan','Distributor','Tahun','Business_Type','Customer_Code','Customer_Name','Division','Sub_brand','Cluster','Item_Code','Brand','Product_Name','Remarks','Kota_Kab','Provinsi','Sum of Sales'];
+            const aliases = {
+                'Bulan':['bulan','month'], 'Distributor':['distributor'], 'Tahun':['tahun','year'],
+                'Business_Type':['business_type','business type','bussines typer','business'],
+                'Customer_Code':['customer_code','customer code','kode customer','kode outlet'],
+                'Customer_Name':['customer_name','customer name','nama customer','nama outlet'],
+                'Division':['division','divisi'], 'Sub_brand':['sub_brand','sub brand'],
+                'Cluster':['cluster'], 'Item_Code':['item_code','item code','kode item','kode produk'],
+                'Brand':['brand'], 'Product_Name':['product_name','product name','nama produk'],
+                'Remarks':['remarks','remark'], 'Kota_Kab':['kota_kab','kota kab','kota/kab','kabupaten'],
+                'Provinsi':['provinsi','province'], 'Sum of Sales':['sum of sales','sales','omset','nilai sales']
+            };
+            const normKey = v => String(v||'').trim().toLowerCase().replace(/[_/]+/g,' ').replace(/\s+/g,' ');
+            const pick = (row, col) => {
+                const keys = Object.keys(row||{});
+                for (const a of aliases[col]) {
+                    const k = keys.find(x=>normKey(x)===normKey(a));
+                    if (k) return row[k];
+                }
+                return '';
+            };
+            const normalizeRows = (rows, sourceType) => {
+                const totalRows = rows.length;
+                const papuaRows = rows.filter(r=>String(pick(r,'Bulan')||r.Bulan||'').trim()!=='' && String(r.GSM_Region||r['GSM Region']||'').trim().toLowerCase()==='papua');
+                const selected = papuaRows.filter(r=>parseInt(pick(r,'Bulan'))===parseInt(month) && parseInt(pick(r,'Tahun'))===parseInt(year));
+                const mapped = selected.map(r=>{
+                    const o={};
+                    targetColumns.forEach(c=>{ o[c]=pick(r,c); });
+                    o.Bulan=parseInt(month); o.Tahun=parseInt(year);
+                    if (/hospital/i.test(String(o.Cluster||''))) o.Cluster='Hospital';
+                    o['Sum of Sales']=parseNum(o['Sum of Sales']);
+                    return o;
+                });
+                const oldRows=(apiData&&apiData.sales2026||[]).filter(r=>parseInt(r.Bulan)===parseInt(month)&&parseInt(r.Tahun)===parseInt(year));
+                const sumSales=arr=>arr.reduce((a,r)=>a+parseNum(r['Sum of Sales']),0);
+                return {sourceType,totalRows,papuaRows:papuaRows.length,excludedRows:totalRows-selected.length,rows:mapped,newTotal:sumSales(mapped),oldRows:oldRows.length,oldTotal:sumSales(oldRows)};
+            };
+            const parsePivotCache = async (buffer) => {
+                if (!window.JSZip) return null;
+                const zip = await JSZip.loadAsync(buffer);
+                if (zip.file('xl/model/item.data')) throw new Error('File Power Pivot/Data Model terdeteksi. Browser belum bisa membongkar model ini langsung; kirim file ke codot atau export tabel sumbernya ke Excel/CSV, lalu upload lagi.');
+                const defs=Object.keys(zip.files).filter(p=>/^xl\/pivotCache\/pivotCacheDefinition\d+\.xml$/.test(p));
+                for (const defPath of defs) {
+                    const defXml=await zip.file(defPath).async('text');
+                    const defDoc=new DOMParser().parseFromString(defXml,'application/xml');
+                    const fields=[...defDoc.getElementsByTagName('cacheField')].map(f=>{
+                        const items=[...f.getElementsByTagName('sharedItems')[0]?.children||[]].map(n=>n.getAttribute('v')??'');
+                        return {name:f.getAttribute('caption')||f.getAttribute('name'),items};
+                    });
+                    const recPath=defPath.replace('pivotCacheDefinition','pivotCacheRecords');
+                    if (!zip.file(recPath)) continue;
+                    const recXml=await zip.file(recPath).async('text');
+                    const recDoc=new DOMParser().parseFromString(recXml,'application/xml');
+                    const rows=[...recDoc.getElementsByTagName('r')].map(r=>{
+                        const o={}; [...r.children].forEach((cell,i)=>{
+                            const f=fields[i]; if(!f) return;
+                            o[f.name]=cell.tagName==='x'?f.items[parseInt(cell.getAttribute('v'))]:(cell.getAttribute('v')??'');
+                        }); return o;
+                    });
+                    if (rows.length && rows.some(r=>r.GSM_Region||r['GSM Region'])) return rows;
+                }
+                return null;
+            };
+            const handleFile = async (e) => {
+                const file=e.target.files&&e.target.files[0]; if(!file) return;
+                setBusy(true); setPreview(null); setStatus('Membongkar file...');
+                try {
+                    const buffer=await file.arrayBuffer();
+                    let rows=null, sourceType='Tabel mentah';
+                    if (/\.xlsx$/i.test(file.name)) {
+                        rows=await parsePivotCache(buffer);
+                        if (rows) sourceType='Pivot cache';
+                    }
+                    if (!rows) {
+                        const wb=XLSX.read(buffer,{type:'array'});
+                        for (const sheetName of wb.SheetNames) {
+                            const candidate=XLSX.utils.sheet_to_json(wb.Sheets[sheetName],{defval:''});
+                            if (candidate.length && candidate.some(r=>r.GSM_Region||r['GSM Region'])) { rows=candidate; sourceType='Sheet '+sheetName; break; }
+                        }
+                    }
+                    if (!rows||!rows.length) throw new Error('Data sumber tidak ditemukan. Pastikan file berisi tabel/pivot cache dengan kolom GSM_Region, Bulan, Tahun, dan Sales.');
+                    const result=normalizeRows(rows,sourceType);
+                    if (!result.rows.length) throw new Error(`Tidak ada data GSM_Region=Papua untuk bulan ${month} tahun ${year}.`);
+                    setPreview(result);
+                    setStatus('Preview siap. Periksa angka sebelum simpan.');
+                } catch(err) { setStatus('Gagal: '+err.message); }
+                setBusy(false);
+            };
+            const submit = async () => {
+                if (!preview||!adminCode) { setStatus('Isi kode admin dulu.'); return; }
+                if (!window.confirm(`Ganti data bulan ${month}/${year} di sheet Data Sales 2026 dengan ${preview.rows.length} baris Papua baru?`)) return;
+                setBusy(true); setStatus('Menyimpan ke spreadsheet...');
+                try {
+                    const res=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'replaceSalesMonth',adminCode,year:parseInt(year),month:parseInt(month),rows:preview.rows})});
+                    const data=await res.json();
+                    if (!data.ok) throw new Error(data.error||'Apps Script menolak upload.');
+                    setStatus(`Berhasil. ${data.oldRows} baris lama diganti ${data.newRows} baris baru. Total bulan ${month}: Rp${formatCurr(data.newTotal)}.`);
+                    if (onUploaded) onUploaded();
+                } catch(err) { setStatus('Gagal simpan: '+err.message); }
+                setBusy(false);
+            };
+            return (
+                <div className="bg-white border-2 border-slate-900 rounded-2xl shadow-lg p-5">
+                    <h2 className="text-xl font-black">Upload Data Sales 2026</h2>
+                    <p className="text-sm text-slate-600 mt-1">File dibongkar dulu, hanya <b>GSM_Region = Papua</b> dan bulan pilihan yang diambil, lalu kolom disesuaikan ke sheet <b>Data Sales 2026</b>. Cluster Hospital Government/Private otomatis menjadi <b>Hospital</b>.</p>
+                    <div className="grid sm:grid-cols-4 gap-3 mt-4">
+                        <label className="text-xs font-black">TAHUN<select value={year} onChange={e=>{setYear(e.target.value);setPreview(null);}} className="block w-full mt-1 border rounded-lg p-2"><option value={2026}>2026</option></select></label>
+                        <label className="text-xs font-black">BULAN YANG DIUPDATE<select value={month} onChange={e=>{setMonth(e.target.value);setPreview(null);}} className="block w-full mt-1 border rounded-lg p-2">{[1,2,3,4,5,6,7,8,9,10,11,12].map(m=><option key={m} value={m}>Bulan {m}</option>)}</select></label>
+                        <label className="text-xs font-black sm:col-span-2">FILE EXCEL / CSV / PIVOT<input type="file" accept=".xlsx,.xls,.csv" onChange={handleFile} className="block w-full mt-1 border rounded-lg p-2" /></label>
+                    </div>
+                    {preview && <div className="grid sm:grid-cols-4 gap-3 mt-4 text-center">
+                        <div className="bg-slate-100 rounded-xl p-3"><div className="text-xs font-black">SUMBER</div><div className="font-black">{preview.sourceType}</div></div>
+                        <div className="bg-emerald-100 rounded-xl p-3"><div className="text-xs font-black">PAPUA BULAN {month}</div><div className="font-black">{preview.rows.length} baris</div></div>
+                        <div className="bg-amber-100 rounded-xl p-3"><div className="text-xs font-black">TOTAL BARU</div><div className="font-black">Rp{formatCurr(preview.newTotal)}</div></div>
+                        <div className="bg-red-100 rounded-xl p-3"><div className="text-xs font-black">DATA LAMA DIGANTI</div><div className="font-black">{preview.oldRows} baris · Rp{formatCurr(preview.oldTotal)}</div></div>
+                    </div>}
+                    <div className="flex flex-wrap gap-3 mt-4 items-end">
+                        <label className="text-xs font-black">KODE ADMIN<input type="password" value={adminCode} onChange={e=>setAdminCode(e.target.value)} className="block mt-1 border rounded-lg p-2" placeholder="Kode admin upload" /></label>
+                        <button disabled={!preview||busy} onClick={submit} className="px-5 py-2.5 rounded-xl bg-slate-900 text-amber-400 font-black disabled:opacity-40">Ganti Data Bulan {month}</button>
+                    </div>
+                    {status && <p className="mt-4 text-sm font-bold bg-slate-100 border rounded-xl p-3">{status}</p>}
+                </div>
+            );
+        };
+
         const AIInsightPanel = ({ apiData, month, activeTab }) => {
             const analysis = useMemo(() => {
                 if (!apiData) return null;
@@ -4210,7 +4343,7 @@
                 const stockCover=avgMonthly?stockValue/avgMonthly:0;
                 const rp=v=>'Rp'+formatCurr(Math.round(v));
                 const pct=v=>isFinite(v)?(v>0?'+':'')+v.toFixed(1)+'%':'n/a';
-                const tabNames={presenter:'Business Review',summary:'Summary',brandsummary:'Brand Summary',divsummary:'Division Summary',dashboard:'Report Sales',pareto:'Pareto Brand',city:'Big City Papua',outlets:'Buying Outlets',npd:'NPD Monitor',forecast:'Forecast',kpi:'KPI',action:'Action Board'};
+                const tabNames={presenter:'Business Review',summary:'Summary',brandsummary:'Brand Summary',divsummary:'Division Summary',dashboard:'Report Sales',pareto:'Pareto Brand',city:'Big City Papua',outlets:'Buying Outlets',npd:'NPD Monitor',forecast:'Forecast',kpi:'KPI',action:'Action Board',upload:'Upload Data'};
                 const focus={
                     presenter:'Fokus menu ini adalah keputusan bisnis: target, growth, coverage, dan risiko terbesar.',
                     summary:'Fokus menu ini adalah pace target dan channel yang paling menentukan gap.',
@@ -4223,7 +4356,8 @@
                     npd:'Fokus menu ini adalah distribusi NPD: AO, reach, omset, dan produktivitas per outlet.',
                     forecast:'Fokus menu ini adalah kecukupan stok terhadap run-rate dan risiko overstock atau stock-out.',
                     kpi:'Fokus menu ini adalah kesehatan KPI distribusi secara utuh, bukan sales saja.',
-                    action:'Fokus menu ini adalah mengubah gap menjadi owner, segment, nilai peluang, dan tanggal cek.'
+                    action:'Fokus menu ini adalah mengubah gap menjadi owner, segment, nilai peluang, dan tanggal cek.',
+                    upload:'Fokus menu ini adalah memastikan data bulan terpilih valid sebelum mengganti Data Sales 2026.'
                 };
                 const positive = best && best.delta>0 ? `${best.label} ${best.name} menjadi penopang terbesar dengan delta ${rp(best.delta)} dan share ${best.share.toFixed(1)}%.` : 'Belum ada segment dengan delta positif yang cukup kuat pada dimensi menu ini.';
                 const negative = worst && worst.delta<0 ? `${worst.label} ${worst.name} menjadi penekan terbesar dengan delta ${rp(worst.delta)}.` : 'Tidak ada penekan besar pada dimensi menu ini; risiko utama bergeser ke pace target dan kualitas coverage.';
@@ -4369,6 +4503,7 @@
                                 <button onClick={()=>setActiveTab('forecast')} className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all whitespace-nowrap ${activeTab==='forecast'?'bg-amber-400 text-slate-950 shadow':'text-slate-400 hover:text-white'}`}>Forecast</button>
                                 <button onClick={()=>setActiveTab('kpi')} className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all whitespace-nowrap ${activeTab==='kpi'?'bg-amber-400 text-slate-950 shadow':'text-slate-400 hover:text-white'}`}>KPI</button>
                                 <button onClick={()=>setActiveTab('action')} className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all whitespace-nowrap ${activeTab==='action'?'bg-amber-400 text-slate-950 shadow':'text-slate-400 hover:text-white'}`}>Action Board</button>
+                                <button onClick={()=>setActiveTab('upload')} className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all whitespace-nowrap ${activeTab==='upload'?'bg-amber-400 text-slate-950 shadow':'text-slate-400 hover:text-white'}`}>Upload Data</button>
                             </div>
                         </div>
 
@@ -4421,6 +4556,7 @@
                             activeTab === 'forecast' ? <ForecastView apiData={apiData} month={filters.month} /> :
                             activeTab === 'kpi' ? <KPIView apiData={apiData} month={filters.month} /> :
                                                         activeTab === 'action' ? <ActionBoardView apiData={apiData} month={filters.month} /> :
+                            activeTab === 'upload' ? <UploadDataView apiData={apiData} onUploaded={() => loadSpreadsheetData(true)} /> :
                             null
                         }
                         {apiData && !isLoading && <AIInsightPanel apiData={apiData} month={filters.month} activeTab={activeTab} />}
